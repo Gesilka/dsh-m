@@ -2,14 +2,22 @@
  * upstream-peer.js — one DSH API Peer per device.
  *
  * Mirrors <internal-doc> §1:
- * ctx.connection.authenticatedUrl(loopbackOrigin) -> process token
+ * authenticated loopback URL -> process token. The callback covers both host
+ * generations: 0.3.0+ resolves it through the `webserver/entry-url` event
+ * (`lib/auth-url.js`), 0.2.2 through `ctx.connection.authenticatedUrl()`.
  * GET /connect?token=...&interactions=answer (redirect: manual) -> 3xx + Set-Cookie
  * connect ws://127.0.0.1:<port>/api/remote.mux with that cookie
+ *
+ * The `/connect` contract is unchanged in DSH 0.3.0-rc.2 (still 302 +
+ * Set-Cookie + relative `./api/remote.mux` Location), so the peer keeps taking
+ * an opaque `authenticatedUrl(baseUrl)` callback. It never logs or embeds the
+ * process token in an error.
  *
  * The peer here is deliberately thin: the link plugin never parses or
  * re-encodes Remote protocol payloads, it only carries them.
  */
 
+import { redactSecret } from './auth-url.js';
 import { wsBindings, loadWs } from './ws-provider.js';
 
 const OPEN_TIMEOUT_MS = 15000;
@@ -56,13 +64,32 @@ export class UpstreamPeer {
 
  /** Exchange the process token for a fresh API cookie (a new owner Peer). */
   async connect(interactions = 'answer') {
-    const processUrl = new URL(this.authenticatedUrl(this.loopbackOrigin));
-    const token = processUrl.searchParams.get('token');
-    if (token === null) throw new Error('dsh-m-link: authenticatedUrl returned no token');
+    let rawProcessUrl;
+    try {
+      rawProcessUrl = this.authenticatedUrl(this.loopbackOrigin);
+    } catch {
+      throw new Error('dsh-m-link: cannot resolve an authenticated host URL: neither the webserver/entry-url event nor the legacy connection.authenticatedUrl() produced a usable token URL');
+    }
+    let processUrl;
+    try {
+      processUrl = new URL(rawProcessUrl);
+    } catch {
+      throw new Error('dsh-m-link: authenticated URL resolver returned an invalid URL');
+    }
+    const tokens = processUrl.searchParams.getAll('token');
+    if (tokens.length !== 1 || tokens[0].length === 0) {
+      throw new Error('dsh-m-link: authenticated URL resolver returned no single non-empty token (webserver/entry-url / connection.authenticatedUrl)');
+    }
+    const token = tokens[0];
     const connectUrl = new URL('/connect', this.loopbackOrigin);
     connectUrl.searchParams.set('token', token);
     connectUrl.searchParams.set('interactions', interactions);
-    const response = await fetch(connectUrl, { method: 'GET', redirect: 'manual' });
+    let response;
+    try {
+      response = await fetch(connectUrl, { method: 'GET', redirect: 'manual' });
+    } catch (error) {
+      throw new Error('dsh-m-link: /connect request failed: ' + redactSecret(String(error?.message ?? error), token));
+    }
     const rawSetCookie = response.headers.getSetCookie?.()[0] ?? response.headers.get('set-cookie') ?? undefined;
     if (response.status < 300 || response.status >= 400 || rawSetCookie === undefined) {
       throw new Error('dsh-m-link: /connect failed: expected a 3xx redirect with set-cookie, got HTTP ' + response.status + (rawSetCookie === undefined ? ' (no set-cookie)' : ''));

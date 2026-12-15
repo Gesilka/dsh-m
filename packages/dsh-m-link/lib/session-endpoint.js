@@ -1,17 +1,22 @@
 /**
- * session-endpoint.js — phone-side session content endpoint vs. host endpoint.
+ * session-endpoint.js — phone-side endpoint names vs. host endpoint names.
  *
- * Why this exists: the desktop host deprecates `session/page` in favour of
- * `session/events` (same signature, same reply shape). The phone keeps calling
- * `session/page`, so the plugin maps the name only on the host-facing leg. The
- * host rejects a body whose `method` differs from the URL path, so renaming
+ * Why this exists: host generations rename Remote endpoints, while the phone
+ * keeps calling the old logical names. Two mappings are handled here:
+ *
+ *  - `session/page` (phone) -> `session/events` (host 0.2.2+), with
+ *    `session/page` as the legacy fallback;
+ *  - `session/modelCatalog` (phone) -> `models/catalog` (host 0.3.0+), with
+ *    `session/modelCatalog` as the legacy fallback for 0.2.2 hosts.
+ *
+ * The host rejects a body whose `method` differs from the URL path, so renaming
  * also requires rewriting the client-request body; and the reply has to be
  * interpreted before deciding whether a missing endpoint warrants a fallback.
  *
  * This module is the pure half of that adaptation: no state, no I/O, no
- * dependencies. The forwarding paths own the capability state and the retry;
- * they call these functions so both paths (P1 and HTTP unary) agree on the
- * mapping, the rewrite and the reply meaning.
+ * dependencies. The forwarding paths own the per-endpoint capability state and
+ * the retry; they call these functions so both paths (P1 and HTTP unary) agree
+ * on the mapping, the rewrite and the reply meaning.
  */
 
 /** Phone-side logical name — unchanged, so the phone needs no update. */
@@ -20,34 +25,48 @@ export const SESSION_CONTENT_ENDPOINT = 'session/page';
 /** Host-side name for the same call on desktop 0.2.2+. */
 export const SESSION_CONTENT_HOST_ENDPOINT = 'session/events';
 
+/** Phone-side logical name for the model catalog (old iOS App). */
+export const MODEL_CATALOG_ENDPOINT = 'session/modelCatalog';
+
+/** Host-side name for the same call on desktop 0.3.0+. */
+export const MODEL_CATALOG_HOST_ENDPOINT = 'models/catalog';
+
 /** Fixed host error code for "no active Remote method exports this endpoint". */
 export const ENDPOINT_MISSING_CODE = 'gateway/invocation-unavailable';
 
 const NOT_A_CLIENT_REQUEST = 'session-endpoint: body is not a client-request';
 const INVALID_ENVELOPE = 'invalid-envelope';
 
+/** Phone-side mapped endpoint -> { host: newer host name, legacy: older host name }. */
+const ENDPOINT_MAPPINGS = new Map([
+  [SESSION_CONTENT_ENDPOINT, { host: SESSION_CONTENT_HOST_ENDPOINT, legacy: SESSION_CONTENT_ENDPOINT }],
+  [MODEL_CATALOG_ENDPOINT, { host: MODEL_CATALOG_HOST_ENDPOINT, legacy: MODEL_CATALOG_ENDPOINT }],
+]);
+
 /**
- * True only for the phone-side session content endpoint. Every other endpoint
- * (session/list, session/create, …) is forwarded untouched.
+ * True for the phone-side endpoints this module maps (`session/page` and
+ * `session/modelCatalog`). Every other endpoint (session/list, session/create,
+ * …) is forwarded untouched.
  * @param {string} endpoint
  * @returns {boolean}
  */
 export function isMappedEndpoint(endpoint) {
-  return endpoint === SESSION_CONTENT_ENDPOINT;
+  return ENDPOINT_MAPPINGS.has(endpoint);
 }
 
 /**
- * Method to send to the host. Unmapped endpoints pass through; the mapped one
+ * Method to send to the host. Unmapped endpoints pass through; a mapped one
  * uses the legacy name only when the host is known to lack the new endpoint
- * (`supportsSessionEvents === false`). `undefined` means "not decided yet":
+ * (`supportsNewEndpoint === false`). `undefined` means "not decided yet":
  * try the new endpoint first and fall back on ENDPOINT_MISSING_CODE.
  * @param {string} endpoint
- * @param {boolean | undefined} supportsSessionEvents
+ * @param {boolean | undefined} supportsNewEndpoint
  * @returns {string}
  */
-export function upstreamEndpointFor(endpoint, supportsSessionEvents) {
-  if (!isMappedEndpoint(endpoint)) return endpoint;
-  return supportsSessionEvents === false ? SESSION_CONTENT_ENDPOINT : SESSION_CONTENT_HOST_ENDPOINT;
+export function upstreamEndpointFor(endpoint, supportsNewEndpoint) {
+  const mapping = ENDPOINT_MAPPINGS.get(endpoint);
+  if (mapping === undefined) return endpoint;
+  return supportsNewEndpoint === false ? mapping.legacy : mapping.host;
 }
 
 /**

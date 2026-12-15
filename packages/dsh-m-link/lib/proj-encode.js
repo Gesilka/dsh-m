@@ -26,13 +26,14 @@ export const GZIP_LEVEL = 6;
 export const TRUNCATE_LIMITS = Object.freeze({ textLines: 60, metaLines: 120, diffLines: 40 });
 
 /**
- * legacy 别名：历史日志/旧实现里出现、但**不在** Host 权威词表（62 类）中的类型。
+ * legacy 别名：历史日志/旧实现里出现、但**不在**已登记 Host 词表 profile
+ *（0.2.2-rc.5：63 类；0.3.0-rc.2：65 类；并集 65 类）中的类型。
  * 运行期行为与 ignored 等价（行壳保留、data 丢弃、不计 unknown）；单独登记是为了
  * 让分类快照（`host-event-vocabulary.json`）能区分「词表内隐藏」与「词表外别名」。
  *
  * - `request/header-encoded`：历史日志里真实出现过的**精确类型名**（运行期按精确匹配处理）；
  * - `session-log-deepseek/*`：**词表模式**，不是 glob——不做前缀/通配展开匹配，真实类型
- * `session-log-deepseek/delivery-accepted` 已单独登记在 `KNOWN_IGNORED_TYPES`（词表 62 类内）。
+ * `session-log-deepseek/delivery-accepted` 已单独登记在 `KNOWN_IGNORED_TYPES`（词表内）。
  * 该字面量只作快照口径映射保留，不参与运行期匹配，因此不改变 droppedTypes/unknownTypes。
  */
 export const LEGACY_ALIAS_TYPES = Object.freeze([
@@ -42,8 +43,9 @@ export const LEGACY_ALIAS_TYPES = Object.freeze([
 
 /**
  * 已确知的隐藏/忽略事件类型：data 丢弃但**不**计入 unknownTypes（属预期内）。
- * Host 权威词表 62 类中的 42 类（20 projected + 42 known-ignored = 62；AC-14 / DD-15
- * 快照守卫按此校验，schema 漂移必须由守卫测试报警）。
+ * 已登记 Host 词表 profile 并集 65 类中的 45 类（20 projected + 45 known-ignored = 65；
+ * profile：0.2.2-rc.5 63 类 / 0.3.0-rc.2 65 类；AC-14 / DD-15 快照守卫按此校验，
+ * schema 漂移必须由守卫测试报警）。旧 62 类投影行为与编码字节保持不变。
  */
 export const KNOWN_IGNORED_TYPES = Object.freeze([
   'developer/message',
@@ -75,9 +77,11 @@ export const KNOWN_IGNORED_TYPES = Object.freeze([
   'permission/preset',
   'team/task',
   'team/member',
+  // 0.2.2-rc.5 与 0.3.0-rc.2 词表均在册（原 62 类快照漏登，本次补齐）。
+  'team/mode',
   'subagent/catalog',
   'subagent/model-selection-policy',
- // AC-14 补齐：Host 62 类词表中此前未分类的 11 类。
+ // AC-14 补齐：原 Host 62 类快照中此前未分类的 11 类。
   'feedback/message-delete',
   'feedback/message-put',
   'feedback/record',
@@ -89,6 +93,9 @@ export const KNOWN_IGNORED_TYPES = Object.freeze([
   'subagent/descriptor',
   'team/message/delivered',
   'team/message/queued',
+  // 0.3.0-rc.2 新增 2 类：iOS 无消费，按 known-ignored 处理（行壳保留、data 丢弃、不计 unknownTypes）。
+  'action-cards/decision',
+  'workspace-root/change',
 ]);
 
 /** data 字段被投影保留的事件类型（其余类型只出行壳）。 */

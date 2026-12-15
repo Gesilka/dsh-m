@@ -48,6 +48,7 @@ import { gzipSync } from 'node:zlib';
 import { registerAdminRoute, ADMIN_PATH } from './admin.js';
 import { ApnsProvider, tokenFingerprint } from './apns.js';
 import { AuditLog } from './audit.js';
+import { hasAuthenticatedUrlSource, resolveAuthenticatedUrl } from './auth-url.js';
 import { AuthService } from './auth.js';
 import { ensureCerts, rotateCa as rotateCaCerts, rotateLeaf as rotateLeafCerts } from './certs.js';
 import { probeWithRetries } from './contract.js';
@@ -72,10 +73,10 @@ import { applySessionCreate, loopbackCall, normalizeCreateRequest, SESSION_CREAT
 import {
   isEndpointMissingOutcome,
   isMappedEndpoint,
+  MODEL_CATALOG_ENDPOINT,
   outcomeOfBody,
   rewriteRequestMethod,
   SESSION_CONTENT_ENDPOINT,
-  SESSION_CONTENT_HOST_ENDPOINT,
   upstreamEndpointFor,
 } from './session-endpoint.js';
 import {
@@ -93,7 +94,7 @@ import { detectListLiteRequest, isSessionListEndpoint, LIST_LITE_HEADER, trimSes
 import { buildProjectedPage } from './proj-encode.js';
 
 const PLUGIN_NAME = 'dsh-m-link';
-const PLUGIN_VERSION = '2.31.0';
+const PLUGIN_VERSION = '2.32.0';
 const MUX_PATH = '/api/remote.mux';
 
 /**
@@ -700,6 +701,14 @@ export class LinkServer {
   * @type {boolean | undefined}
   */
     this.sessionEventsSupport = undefined;
+ /**
+  * Host capability state for the model catalog mapping: `session/modelCatalog`
+  * (phone) -> `models/catalog` (host 0.3.0+), falling back to the legacy
+  * `session/modelCatalog` on old hosts. Same three-valued, sticky semantics as
+  * `sessionEventsSupport`, kept separate so each endpoint is probed on its own.
+  * @type {boolean | undefined}
+  */
+    this.modelCatalogSupport = undefined;
     this.adminDisposer = undefined;
     this.sweepTimer = undefined;
  /** Set synchronously by dispose(); all later async continuations must bail out. */
@@ -799,6 +808,27 @@ export class LinkServer {
     return this.ctx.webServer.getOrigin();
   }
 
+  /**
+   * Capability flag for one mapped phone-side endpoint (undefined = undecided).
+   * @param {string} endpoint
+   * @returns {boolean | undefined}
+   */
+  sessionEndpointCapability(endpoint) {
+    if (endpoint === SESSION_CONTENT_ENDPOINT) return this.sessionEventsSupport;
+    if (endpoint === MODEL_CATALOG_ENDPOINT) return this.modelCatalogSupport;
+    return undefined;
+  }
+
+  /**
+   * Update the sticky capability flag for one mapped phone-side endpoint.
+   * @param {string} endpoint
+   * @param {boolean} value
+   */
+  setSessionEndpointCapability(endpoint, value) {
+    if (endpoint === SESSION_CONTENT_ENDPOINT) this.sessionEventsSupport = value;
+    else if (endpoint === MODEL_CATALOG_ENDPOINT) this.modelCatalogSupport = value;
+  }
+
  /**
  * Return the device's upstream API Peer, creating it lazily.
  *
@@ -819,7 +849,7 @@ export class LinkServer {
     device.peer = new UpstreamPeer({
       deviceId: device.deviceId,
       loopbackOrigin: this.loopbackOrigin,
-      authenticatedUrl: (baseUrl) => this.ctx.connection.authenticatedUrl(baseUrl),
+      authenticatedUrl: (baseUrl) => resolveAuthenticatedUrl(this.ctx, baseUrl),
       log,
  // Bug1: the existing read-only `onFrame` observer is the upstream mux
  // ingress point (local DSH -> plugin). The debug frame audit rides on it
@@ -1487,9 +1517,10 @@ export class LinkServer {
     try {
       const webServer = this.ctx.webServer;
       if (webServer === undefined || typeof webServer.getOrigin !== 'function') return false;
-      const connection = this.ctx.connection;
-      if (connection === undefined || typeof connection.authenticatedUrl !== 'function') return false;
-      return true;
+      // 0.3.0 removed `connection.authenticatedUrl`; the new
+      // `webserver/entry-url` event path lives on the context `emit` + webServer.
+      // Keep accepting the legacy method for 0.2.2 hosts and old test shims.
+      return hasAuthenticatedUrlSource(this.ctx);
     } catch {
       return false;
     }
@@ -1846,7 +1877,7 @@ export class LinkServer {
 
   async runContractProbe() {
     const result = await probeWithRetries({
-      authenticatedUrl: (baseUrl) => this.ctx.connection.authenticatedUrl(baseUrl),
+      authenticatedUrl: (baseUrl) => resolveAuthenticatedUrl(this.ctx, baseUrl),
       loopbackOrigin: this.loopbackOrigin,
       log,
       attempts: this.config.contract.retryAttempts,
@@ -3250,12 +3281,14 @@ export class LinkServer {
  // upstream DSH request is byte-identical to the pre-lite request.
     const listLitePlan = this.planListLite(url.pathname, request.headers, body.toString('utf8'));
     const upstreamBody = listLitePlan.bodyText === undefined ? body : Buffer.from(listLitePlan.bodyText, 'utf8');
- // DD-02: the phone keeps calling the deprecated content endpoint; only the
- // host-facing leg is renamed (`session/events` on a new host, `session/page`
- // on a host already known to be legacy). The body `method` is rewritten with
- // the same name because the host rejects a path/body mismatch.
-    const mapped = url.pathname === '/api/' + SESSION_CONTENT_ENDPOINT;
-    let upstreamEndpoint = mapped ? upstreamEndpointFor(SESSION_CONTENT_ENDPOINT, this.sessionEventsSupport) : undefined;
+ // DD-02/P1: the phone keeps calling the logical endpoint names; only the
+ // host-facing leg is renamed (`session/events` / `models/catalog` on a new
+ // host, legacy names on a host already known to be legacy). The body `method`
+ // is rewritten with the same name because the host rejects a path/body mismatch.
+    const phoneEndpoint = url.pathname.startsWith('/api/') ? url.pathname.slice('/api/'.length) : undefined;
+    const mapped = isMappedEndpoint(phoneEndpoint);
+    const capability = mapped ? this.sessionEndpointCapability(phoneEndpoint) : undefined;
+    let upstreamEndpoint = mapped ? upstreamEndpointFor(phoneEndpoint, capability) : undefined;
     let target = this.loopbackOrigin + (mapped ? '/api/' + upstreamEndpoint : url.pathname) + url.search;
     let sendBody = mapped ? Buffer.from(rewriteRequestMethod(upstreamBody.toString('utf8'), upstreamEndpoint), 'utf8') : upstreamBody;
     const headers = { 'content-type': contentType, cookie: peer.cookie.name + '=' + peer.cookie.value };
@@ -3278,10 +3311,10 @@ export class LinkServer {
  // name inside the same request and the phone never sees the probe. The
  // rejected probe is audited first (it is the evidence the capability
  // detection happened), then the final reply is audited below.
-    if (mapped && isEndpointMissingOutcome(outcome, status, fullBytes) && this.sessionEventsSupport !== false) {
+    if (mapped && isEndpointMissingOutcome(outcome, status, fullBytes) && capability !== false) {
       this.audit.record('unary.proxied', withTrace({ deviceId: device.deviceId, upstream: upstreamEndpoint, outcome, status, bytes: fullBytes.length }, traceId));
-      this.sessionEventsSupport = false;
-      upstreamEndpoint = SESSION_CONTENT_ENDPOINT;
+      this.setSessionEndpointCapability(phoneEndpoint, false);
+      upstreamEndpoint = upstreamEndpointFor(phoneEndpoint, false);
       target = this.loopbackOrigin + '/api/' + upstreamEndpoint + url.search;
       sendBody = Buffer.from(rewriteRequestMethod(upstreamBody.toString('utf8'), upstreamEndpoint), 'utf8');
       try {
@@ -3298,7 +3331,9 @@ export class LinkServer {
  // DD-02 stickiness: only a success from the new name confirms support; a
  // legacy retry must never flip the state back to "supported".
     if (mapped) {
-      if (outcome === 'ok' && upstreamEndpoint === SESSION_CONTENT_HOST_ENDPOINT) this.sessionEventsSupport = true;
+      if (outcome === 'ok' && upstreamEndpoint === upstreamEndpointFor(phoneEndpoint, true)) {
+        this.setSessionEndpointCapability(phoneEndpoint, true);
+      }
       this.audit.record('unary.proxied', withTrace({ deviceId: device.deviceId, upstream: upstreamEndpoint, outcome, status, bytes: fullBytes.length }, traceId));
     }
     if (isSessionListEndpoint(url.pathname)) this.seedPushTitlesFromBytes(fullBytes);
@@ -4264,11 +4299,12 @@ export class LinkServer {
     if (request?.type !== 'client-request' || request?.method !== endpoint) {
       throw new Error('rpc body does not match the declared endpoint');
     }
- // DD-02: map the deprecated content endpoint on the host-facing leg only; the
+ // DD-02/P1: map renamed phone-side endpoints on the host-facing leg only; the
  // rest of this method (list-lite, projection, downstream bytes) keeps using
  // the phone-side `endpoint`.
     const mapped = isMappedEndpoint(endpoint);
-    let upstreamEndpoint = mapped ? upstreamEndpointFor(endpoint, this.sessionEventsSupport) : endpoint;
+    const capability = mapped ? this.sessionEndpointCapability(endpoint) : undefined;
+    let upstreamEndpoint = mapped ? upstreamEndpointFor(endpoint, capability) : endpoint;
     const listLitePlan = this.planListLite(endpoint, headers, body.toString('utf8'));
     const upstreamBody = listLitePlan.bodyText === undefined ? body : Buffer.from(listLitePlan.bodyText, 'utf8');
     let sendBody = mapped ? Buffer.from(rewriteRequestMethod(upstreamBody.toString('utf8'), upstreamEndpoint), 'utf8') : upstreamBody;
@@ -4289,10 +4325,10 @@ export class LinkServer {
  // endpoint is absent, so retry the deprecated name inside the same request and
  // the phone never sees the probe. The rejected probe is audited first
  // (capability evidence), then the final reply below.
-    if (mapped && isEndpointMissingOutcome(outcome, status, fullBytes) && this.sessionEventsSupport !== false) {
+    if (mapped && isEndpointMissingOutcome(outcome, status, fullBytes) && capability !== false) {
       this.audit.record('p1.rpc', withTrace({ deviceId: device.deviceId, upstream: upstreamEndpoint, outcome, status, bytes: fullBytes.length }, traceId));
-      this.sessionEventsSupport = false;
-      upstreamEndpoint = SESSION_CONTENT_ENDPOINT;
+      this.setSessionEndpointCapability(endpoint, false);
+      upstreamEndpoint = upstreamEndpointFor(endpoint, false);
       sendBody = Buffer.from(rewriteRequestMethod(upstreamBody.toString('utf8'), upstreamEndpoint), 'utf8');
       upstream = await fetch(this.loopbackOrigin + '/api/' + upstreamEndpoint, {
         method: 'POST',
@@ -4309,7 +4345,9 @@ export class LinkServer {
     }
  // DD-02 stickiness: only a success from the new name confirms support; a
  // legacy retry must never flip the state back to "supported".
-    if (mapped && outcome === 'ok' && upstreamEndpoint === SESSION_CONTENT_HOST_ENDPOINT) this.sessionEventsSupport = true;
+    if (mapped && outcome === 'ok' && upstreamEndpoint === upstreamEndpointFor(endpoint, true)) {
+      this.setSessionEndpointCapability(endpoint, true);
+    }
     if (endpoint === 'session/list') this.seedPushTitlesFromBytes(fullBytes);
     this.counters.proxiedUnary += 1;
     if (mapped) {

@@ -16,9 +16,10 @@ https://github.com/SuperAllenYao/dsh-m
 
 ## 状态
 
-当前版本 **v2.32.0**（2026-12-15）。已交付的能力：
+当前版本 **v2.32.1**（2026-12-23）。已交付的能力：
 
-- **本轮（v2.32.0）**：适配 DeepSeek Harness 0.3.0——升级桌面端后手机连接插件可正常加载，配对、连接、会话、模型选择、文件变更与通知继续可用；旧版 App 无需升级即可继续选择模型；新版桌面端仓库检查较慢时文件变更页直接兜底不卡住；桌面端 0.3.0 下插件无法连接、模型列表打不开、部分会话内容显示不完整的问题修复。
+- **本轮（v2.32.1）**：修复 App Store / TestFlight 版 DSHm 收不到推送通知的问题——升级桌面端插件并重启后，锁屏、通知中心与后台的回合结束、失败、审批、提问和测试通知都能正常送达。
+- **上一轮（v2.32.0）**：适配 DeepSeek Harness 0.3.0——升级桌面端后手机连接插件可正常加载，配对、连接、会话、模型选择、文件变更与通知继续可用；旧版 App 无需升级即可继续选择模型；新版桌面端仓库检查较慢时文件变更页直接兜底不卡住；桌面端 0.3.0 下插件无法连接、模型列表打不开、部分会话内容显示不完整的问题修复。
 - **上一轮（v2.31.0）**：会话详情底部换成一块毛玻璃面板，权限、模型、上下文、后台任务四个入口与输入框收进同一块区域，面板跟随键盘、不再遮挡消息；入口行与输入框的上下间距调匀，切换模型不易误触；设置页按「连接 / 通知 / 数据与诊断 / 语言与关于」四组重排，Mac 详情展开后能看到完整地址与证书；Mac 端插件页重排为七段骨架；修复长消息在底部极限下拉后首行被裁、部分加粗文字露出星号、点输入框偶发卡顿与键盘不出来、发送后输入框残留文字的问题。
 - **上一轮（v2.30.0）**：正停在某个会话的聊天页面时，这个会话的新通知不再重复弹出（横幅、声音、通知中心都不会出现）；停在列表、看着别的会话或 App 在后台时照常提醒。首页「···」菜单里的「DSH 插件安装」入口不再显示多余的「新」字。
 - **上一轮（v2.29.0）**：会话详情页头部一眼看到这台 Mac 的会话平均输出速度；官方账号登录时同一行还显示账号充值余额（金额与币种跟随账号）。App 与桌面插件全面支持简体中文 / English 切换——界面、推送通知、导出日志、错误提示立即跟随；英文界面不再夹杂中文，术语与桌面端一致；App 内的「DSH 插件安装」指引会按 App 语言展示对应语言的截图。修复手机在后台或已被系统回收时收不到「等待作答 / 等待审批」推送：桌面出现等待事件后约 10 秒内送达，点通知直达对应会话的待处理面板。
@@ -114,9 +115,11 @@ Restart DSH Desktop after it installs, then pair your iPhone from the "DSH-m pho
 
 ## Status
 
-Current version **v2.31.0** (2026-12-11). What ships today:
+Current version **v2.32.1** (2026-12-23). What ships today:
 
-- **This release (v2.31.0)**: The session screen now has a frosted-glass bottom panel that gathers permissions, model, context, background tasks, and the input field in one place; it follows the keyboard and no longer covers messages. The spacing above and below the entry row is even, so switching models is less prone to accidental taps. Settings are regrouped into Connection / Notifications / Data & Diagnostics / Language & About, and Mac details show the full address and certificate. The Mac plugin page is reordered into its seven-section layout. Fixed: the first line of long messages being clipped after extreme pull-down at the bottom, some bold text showing literal asterisks, occasional lag with the keyboard not appearing when tapping the input, and text remaining in the input after sending.
+- **This release (v2.32.1)**: Fixed DSH-m from the App Store / TestFlight not receiving push notifications — after updating the desktop plugin and restarting, turn-end, failure, approval, question, and test notifications arrive normally on the lock screen, in Notification Center, and in the background.
+- **Previous release (v2.32.0)**: Compatible with DeepSeek Harness 0.3.0 — after upgrading Desktop, the phone link plugin loads normally, and pairing, connections, sessions, model selection, file changes, and notifications keep working; older App versions can still list and switch models without upgrading; on Desktop 0.3.0 slow repository checks fall back gracefully instead of stalling; and the plugin connection, model list, and partial session content issues on Desktop 0.3.0 are fixed.
+- **Previous release (v2.31.0)**: The session screen now has a frosted-glass bottom panel that gathers permissions, model, context, background tasks, and the input field in one place; it follows the keyboard and no longer covers messages. The spacing above and below the entry row is even, so switching models is less prone to accidental taps. Settings are regrouped into Connection / Notifications / Data & Diagnostics / Language & About, and Mac details show the full address and certificate. The Mac plugin page is reordered into its seven-section layout. Fixed: the first line of long messages being clipped after extreme pull-down at the bottom, some bold text showing literal asterisks, occasional lag with the keyboard not appearing when tapping the input, and text remaining in the input after sending.
 - **Previous release (v2.30.0)**: while you are already viewing a session's chat, new notifications for that session no longer pop up (no banner, sound, or notification-center entry); notifications still arrive on the list, for other sessions, or when the app is in the background. The "Install DSH plugin" item in the home screen menu no longer shows a stray "new" suffix.
 - **Previous release (v2.29.0)**: the session header shows this Mac's average output speed; with an official account signed in, the same line also shows the account's recharge balance (amount and currency follow the account). The app and the desktop plugin now fully support Simplified Chinese and English — the interface, notifications, exported logs, and error messages switch immediately, the English UI no longer mixes in Chinese and matches the desktop wording, and the in-app "Install DSH plugin" guide shows screenshots in the app's language. Fixed pending-answer and pending-approval notifications being missed while the phone was in the background or reclaimed by iOS: they now arrive within about 10 seconds and open the right session's pending panel.
 - **Previous release (v2.27.1)**: a newly installed Mac now uses the fastest connection mode by default, with no configuration — it takes effect as soon as pairing completes. A second Mac is no longer falsely reported as "the device was revoked / re-pair required", and a Mac already marked before the update recovers after tapping "Re-pair" once.

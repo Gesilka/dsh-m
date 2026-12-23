@@ -57,14 +57,17 @@ export function apply(ctx, config = {}) {
     deploy = undefined;
   }
 
-  ctx.on('dispose', () => {
+  // Cordis 4.x has no 'dispose' event: teardown must be a fiber effect. A
+  // ctx.on('dispose') listener never fires, so the TLS listener survived
+  // every HMR/disable and kept port 3466 bound for the next instance.
+  ctx.effect(() => () => {
     try {
       deploy?.dispose?.();
     } catch {
  /* best effort during HMR */
     }
     link.dispose();
-  });
+  }, 'dsh-m-link: teardown');
   link.start().catch((error) => {
     process.stderr.write('[dsh-m-link] failed to start: ' + (error?.stack ?? String(error)) + '\n');
     process.stderr.write('[dsh-m-link] fix the cause above (ws resolution / certificate generation / port conflict) and restart the host; the plugin daemon is inactive until then.\n');

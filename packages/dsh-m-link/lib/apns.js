@@ -304,7 +304,14 @@ export class ApnsProvider {
         ? { ok: true, stub: true, reason: this.reason }
         : { ok: false, stub: false, error: 'apns/not-configured', reason: this.reason };
     }
-    const env = environment === 'sandbox' ? 'sandbox' : this.environment;
+    // DEF-034: the device-reported environment (App Store / TestFlight builds
+    // register production tokens, debug builds sandbox) is authoritative; the
+    // plugin config `environment` is only the fallback when a device does not
+    // report one. The previous one-sided check let a sandbox config override a
+    // production device token, which APNs rejects with BadDeviceToken.
+    const env = environment === 'sandbox' || environment === 'production'
+      ? environment
+      : this.environment;
     const apnsTopic = topic ?? this.topic;
     if (apnsTopic === undefined) return { ok: false, error: 'apns/topic-missing' };
  // Custom keys go at the payload root (Apple convention); see
